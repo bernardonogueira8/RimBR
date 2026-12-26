@@ -369,6 +369,53 @@ class TranslationStore:
         sql += " ORDER BY mod_package_id, may_require, kind, rel_file, entry_key"
         return self.conn.execute(sql, params).fetchall()
 
+    def requeue_untranslated_long_entries(self, min_words: int = 4) -> int:
+        """
+        Recoloca na fila ('pending') entradas longas (>= min_words palavras) que o modelo devolveu
+        idênticas ao inglês original (ex.: frases inteiras ignoradas pela IA), ignorando regras
+        técnicas de RulePack sem frase e nomes de configuração.
+        """
+        now = _utc_now()
+        rows = self.conn.execute(
+            """
+            SELECT unique_id, source_text, translated_text, field_name
+            FROM entries
+            WHERE active = 1
+              AND status = 'translated'
+              AND translated_text IS NOT NULL
+              AND trim(source_text) = trim(translated_text)
+              AND length(trim(source_text)) >= 15
+            """
+        ).fetchall()
+
+        to_reset: list[str] = []
+        for r in rows:
+            src = r["source_text"].strip()
+            # Pula nomes próprios de categorias de config ou linhas técnicas puras de RulePack
+            if (r["field_name"] or "").lower() in {"settingscategory", "setting"}:
+                continue
+            if "->" in src:
+                rhs = src.split("->", 1)[1].strip()
+                if len(rhs.split()) < min_words:
+                    continue
+            elif len(src.split()) < min_words:
+                continue
+            to_reset.append(r["unique_id"])
+
+        if not to_reset:
+            return 0
+
+        with self.conn:
+            self.conn.executemany(
+                """
+                UPDATE entries
+                SET status = 'pending', translated_text = NULL, error_message = NULL, updated_at = ?
+                WHERE unique_id = ?
+                """,
+                [(now, uid) for uid in to_reset],
+            )
+        return len(to_reset)
+
     def get_mods(self) -> list[sqlite3.Row]:
         return self.conn.execute("SELECT * FROM mods ORDER BY lower(package_id)").fetchall()
 

@@ -552,14 +552,21 @@ def run_translation(
     min_interval = (60.0 / rpm) if (rpm and rpm > 0) else 0.0
     summary = TranslationRunSummary()
 
-    for b_idx, batch in enumerate(batches, start=1):
+    # Fila dinâmica: permite dividir (auto-split) um lote grande ao meio caso a LLM devolva JSON malformado!
+    queue: list[list[sqlite3.Row]] = list(batches)
+    b_idx = 0
+
+    while queue:
+        batch = queue.pop(0)
+        b_idx += 1
+        total_est = b_idx + len(queue)
         req_started = time.monotonic()
         mod_names = sorted({r["mod_name"] for r in batch})
         mod_label = mod_names[0] if len(mod_names) == 1 else f"{mod_names[0]} (+{len(mod_names) - 1} mods)"
         logger.info(
             "Lote %d/%d | %s | %d itens (~%d chars)",
             b_idx,
-            len(batches),
+            total_est,
             mod_label,
             len(batch),
             sum(len(r["source_text"]) for r in batch),
@@ -573,6 +580,28 @@ def run_translation(
         except FatalAPIError as exc:
             logger.error("Erro fatal de API/modelo no lote %d: %s — interrompendo execução para não corromper a fila.", b_idx, exc)
             raise
+        except (json.JSONDecodeError, ValueError) as exc:
+            if len(batch) >= 8:
+                mid = len(batch) // 2
+                logger.warning(
+                    "JSON malformado no lote %d (%d itens: %s). Dividindo automaticamente em 2 sub-lotes (%d + %d).",
+                    b_idx,
+                    len(batch),
+                    str(exc)[:100],
+                    mid,
+                    len(batch) - mid,
+                )
+                queue.insert(0, batch[mid:])
+                queue.insert(0, batch[:mid])
+                continue
+            logger.error("Falha de JSON no lote %d (%s): %s", b_idx, mod_label, exc)
+            store.mark_errors(
+                [(r["unique_id"], f"Erro de JSON no lote: {exc}") for r in batch],
+                backend.provider_name,
+                backend.model_name,
+            )
+            summary.failed += len(batch)
+            continue
         except Exception as exc:
             logger.error("Falha no lote %d (%s): %s", b_idx, mod_label, exc)
             store.mark_errors(
@@ -639,7 +668,7 @@ def run_translation(
             summary.translated += len(ok_pairs)
 
         summary.batches += 1
-        if b_idx < len(batches):
+        if queue:
             elapsed = time.monotonic() - req_started
             wait_rpm = max(0.0, min_interval - elapsed)
             sleep_for = max(delay_seconds, wait_rpm)

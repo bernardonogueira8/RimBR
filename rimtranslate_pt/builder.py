@@ -167,7 +167,9 @@ def _write_load_folders_xml(
         v_node = ET.SubElement(root, f"v{ver}")
         ET.SubElement(v_node, "li").text = "/"
         for if_active, rel_folder in conditional_entries:
-            li = ET.SubElement(v_node, "li", attrib={"IfModActive": if_active})
+            # No RimWorld, IfModActive="A,B" significa OU; IfModActiveAll="A,B" significa E (todos ativos)!
+            attr_name = "IfModActiveAll" if "," in if_active else "IfModActive"
+            li = ET.SubElement(v_node, "li", attrib={attr_name: if_active})
             li.text = rel_folder
 
     ET.indent(root, space="  ")
@@ -257,7 +259,7 @@ def generate_steam_bbcode(
     lines = [
         f"Cansado de assinar dezenas de mods de tradução separados e ainda encontrar metade do RimWorld em inglês?",
         "",
-        f"[b]{config.mod_name}[/b] reúne em [b]uma única inscrição[/b] traduções para [b]Português do Brasil (PT-BR)[/b] de [b]{len(translated_mods)} mods[/b] ({total_translated:,} entradas traduzidas) da coleção base.",
+        f"[b]{config.mod_name}[/b] reúne em [b]uma única inscrição[/b] traduções para [b]Português do Brasil (PT-BR)[/b] de [b]{len(translated_mods)} mods[/b] ({total_translated:,} entradas traduzidas) da [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3863226092]coleção base[/url].",
         "",
         "[h2]Como usar[/h2]",
         "[list]",

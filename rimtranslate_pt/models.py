@@ -29,6 +29,7 @@ class ModInfo:
     root_dir: Path
     supported_versions: list[str] = field(default_factory=list)
     active_load_dirs: list[Path] = field(default_factory=list)
+    load_dir_requirements: dict[Path, str | None] = field(default_factory=dict)
     has_native_ptbr: bool = False
 
     @property

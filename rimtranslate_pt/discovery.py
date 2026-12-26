@@ -13,6 +13,16 @@ from .steam_collection import load_collection_manifest
 
 logger = logging.getLogger(__name__)
 
+# Base + DLCs oficiais do RimWorld (incluídas para extrair camadas condicionais de compatibilidade DLC)
+OFFICIAL_RIMWORLD_PACKAGES: frozenset[str] = frozenset({
+    "ludeon.rimworld",
+    "ludeon.rimworld.royalty",
+    "ludeon.rimworld.ideology",
+    "ludeon.rimworld.biotech",
+    "ludeon.rimworld.anomaly",
+    "ludeon.rimworld.odyssey",
+})
+
 
 def safe_parse_xml(path: Path) -> ET.Element | None:
     """Lê um XML do RimWorld com tolerância a BOM e caracteres de controle inválidos."""
@@ -78,21 +88,23 @@ def parse_about_xml(mod_dir: Path, workshop_id: str | None = None) -> ModInfo | 
     )
 
 
-def resolve_load_folders(
+def resolve_load_folders_with_requirements(
     mod_dir: Path,
     target_version: str = "1.6",
     active_package_ids: set[str] | None = None,
-) -> list[Path]:
+) -> list[tuple[Path, str | None]]:
     """
-    Resolve a ordem de pastas carregadas por um mod do RimWorld para a versão alvo.
+    Resolve a ordem de pastas carregadas por um mod do RimWorld para a versão alvo,
+    retornando pares (caminho_da_pasta, may_require_condicional_ou_None).
     Segue as regras oficiais do RimWorld:
     1. Se LoadFolders.xml existir, escolhe <v{target_version}> ou a versão mais próxima <= target (ou mais recente).
-    2. Avalia atributos IfModActive / IfModNotActive quando o conjunto de mods ativos é informado.
+    2. Avalia atributos IfModActive / IfModActiveAll / IfModNotActive quando o conjunto de mods ativos é informado.
     3. Caso não exista LoadFolders.xml, usa o fallback oficial: raiz, Common/, e pasta da versão alvo (ex.: 1.6/).
     """
     active_lower = {p.lower() for p in active_package_ids} if active_package_ids else None
     lf_path = mod_dir / "LoadFolders.xml"
-    resolved: list[Path] = []
+    resolved: list[tuple[Path, str | None]] = []
+    seen_paths: set[Path] = set()
 
     if lf_path.is_file():
         root = safe_parse_xml(lf_path)
@@ -123,29 +135,42 @@ def resolve_load_folders(
                     if li.tag.lower() != "li":
                         continue
                     if_active = li.attrib.get("IfModActive") or li.attrib.get("ifModActive")
+                    if_active_all = li.attrib.get("IfModActiveAll") or li.attrib.get("ifModActiveAll")
                     if_not_active = li.attrib.get("IfModNotActive") or li.attrib.get("ifModNotActive")
 
-                    # Sem lista de ativos conhecida, ignoramos pastas condicionais específicas de outros mods
-                    # para evitar extrair patches opcionais indevidos sem condição; quando conhecemos os mods
-                    # da coleção, avaliamos exatamente como o RimWorld.
-                    if if_active:
-                        required = [x.strip().lower() for x in if_active.split(",") if x.strip()]
+                    folder_req: str | None = None
+                    if if_active_all:
+                        required = [x.strip().lower() for x in if_active_all.split(",") if x.strip()]
                         if active_lower is None or not all(r in active_lower for r in required):
                             continue
+                        folder_req = ",".join(required)
+                    elif if_active:
+                        options = [x.strip().lower() for x in if_active.split(",") if x.strip()]
+                        if active_lower is None:
+                            continue
+                        matched = [r for r in options if r in active_lower]
+                        if not matched:
+                            continue
+                        # Se havia 1 único mod em IfModActive (ex.: Ludeon.RimWorld.Biotech), propaga como requisito
+                        if len(options) == 1:
+                            folder_req = options[0]
+                        elif len(matched) == 1:
+                            folder_req = matched[0]
+
                     if if_not_active and active_lower is not None:
                         forbidden = [x.strip().lower() for x in if_not_active.split(",") if x.strip()]
-                        if any(f in active_lower for f in forbidden):
+                        # Só bloqueia se o mod proibido NÃO for DLC opcional não-determinada; para mods do pack respeita
+                        if any(f in active_lower and f not in OFFICIAL_RIMWORLD_PACKAGES for f in forbidden):
                             continue
 
                     rel = (li.text or "").strip().strip("/\\")
                     candidate = mod_dir if not rel else (mod_dir / rel)
-                    if candidate.is_dir() and candidate not in resolved:
-                        resolved.append(candidate)
+                    if candidate.is_dir() and candidate not in seen_paths:
+                        seen_paths.add(candidate)
+                        resolved.append((candidate, folder_req))
 
     if not resolved:
-        # Fallback oficial do RimWorld quando não há LoadFolders.xml
         candidates = [mod_dir, mod_dir / "Common", mod_dir / target_version]
-        # Se a pasta da versão exata não existir, tenta a maior pasta X.Y disponível
         if not (mod_dir / target_version).is_dir():
             ver_dirs = [
                 p for p in mod_dir.iterdir()
@@ -162,10 +187,20 @@ def resolve_load_folders(
                 candidates.append(best)
 
         for cand in candidates:
-            if cand.is_dir() and cand not in resolved:
-                resolved.append(cand)
+            if cand.is_dir() and cand not in seen_paths:
+                seen_paths.add(cand)
+                resolved.append((cand, None))
 
     return resolved
+
+
+def resolve_load_folders(
+    mod_dir: Path,
+    target_version: str = "1.6",
+    active_package_ids: set[str] | None = None,
+) -> list[Path]:
+    """Compatibilidade: retorna apenas a lista ordenada de pastas resolvidas."""
+    return [p for p, _ in resolve_load_folders_with_requirements(mod_dir, target_version, active_package_ids)]
 
 
 def discover_mods(
@@ -209,16 +244,18 @@ def discover_mods(
             if info and info.package_id.lower() != config.mod_package_id.lower():
                 raw_mods.append(info)
 
-    # Conjunto de packageIds ativos (inclui Core + DLCs padrão apenas se o usuário não filtrar;
-    # mantemos os packageIds descobertos para resolver LoadFolders condicionais entre mods do pack)
-    active_pkg_ids = {m.package_id.lower() for m in raw_mods}
+    # Inclui DLCs oficiais do RimWorld para extrair pastas condicionais de compatibilidade (ex.: Biotech/Ideology/Royalty/Anomaly/Odyssey).
+    # Os requisitos IfModActive dessas pastas são propagados para LoadFolders.xml final via IfModActiveAll!
+    active_pkg_ids = {m.package_id.lower() for m in raw_mods} | set(OFFICIAL_RIMWORLD_PACKAGES)
 
     for mod in raw_mods:
-        mod.active_load_dirs = resolve_load_folders(
+        pairs = resolve_load_folders_with_requirements(
             mod.root_dir,
             target_version=config.target_version,
             active_package_ids=active_pkg_ids,
         )
+        mod.active_load_dirs = [p for p, _ in pairs]
+        mod.load_dir_requirements = {p: req for p, req in pairs}
         mod.has_native_ptbr = any(
             (d / "Languages" / TARGET_LANGUAGE_FOLDER).is_dir()
             for d in mod.active_load_dirs

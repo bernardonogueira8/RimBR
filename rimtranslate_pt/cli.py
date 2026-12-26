@@ -228,6 +228,17 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0 if not errors else 1
 
 
+def cmd_requeue_untranslated(args: argparse.Namespace) -> int:
+    cfg = _config_from_args(args)
+    if not cfg.db_file.is_file():
+        print(f"Banco SQLite não encontrado em {cfg.db_file}.", file=sys.stderr)
+        return 1
+    with TranslationStore(cfg.db_file) as store:
+        count = store.requeue_untranslated_long_entries(min_words=args.min_words)
+    print(f"Entradas longas não traduzidas recolocadas na fila ('pending'): {count:,}")
+    return 0
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     cfg = _config_from_args(args)
     if not cfg.db_file.is_file():
@@ -318,6 +329,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_val = sub.add_parser("validate", parents=[common], help="Audita integridade de placeholders, XMLs e LoadFolders.")
     p_val.add_argument("--mod", default=None, help="Valida apenas um mod específico no SQLite.")
     p_val.set_defaults(func=cmd_validate)
+
+    p_req = sub.add_parser("requeue-untranslated", parents=[common], help="Recoloca na fila frases longas devolvidas idênticas ao inglês.")
+    p_req.add_argument("--min-words", type=int, default=4, help="Mínimo de palavras para considerar frase não traduzida (padrão: 4).")
+    p_req.set_defaults(func=cmd_requeue_untranslated)
 
     p_rep = sub.add_parser("report", parents=[common], help="Mostra estatísticas e gera work/COVERAGE_REPORT.md.")
     p_rep.set_defaults(func=cmd_report)

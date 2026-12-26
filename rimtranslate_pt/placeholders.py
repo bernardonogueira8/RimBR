@@ -13,7 +13,12 @@ RE_INDEXED_PLACEHOLDER = re.compile(r"\{\d+(?::[^{}]+)?\}")
 RE_NAMED_PLACEHOLDER = re.compile(r"\{[A-Za-z0-9_]+(?:_[A-Za-z0-9_]+)+\}")
 
 # RimWorld GrammarResolver tags: [r_logentry], [INITIATOR_nameDef], [weapon_label], [qty]
-RE_GRAMMAR_TAG = re.compile(r"\[[A-Za-z0-9_.\-]+\]")
+# Nota: exige letras minúsculas ou underscore para não confundir badges de UI como "[Default]" ou "[Undiscovered]"
+RE_GRAMMAR_TAG = re.compile(r"\[(?:[a-z][A-Za-z0-9_.\-]*|[A-Za-z0-9]+_[A-Za-z0-9_.\-]+)\]")
+
+# Sufixos pronominais do inglês que em PT-BR podem ser omitidos ou reduzidos naturalmente
+# (ex.: "[PAWN_possessive] arm" -> "o braço" / "seu braço", sem quebrar o RimWorld)
+OPTIONAL_PRONOUN_SUFFIXES = ("_possessive", "_pronoun", "_objective", "_gender")
 
 # Unity Rich Text tags usadas em strings do RimWorld: <color=#FFAA00>, </color>, <b>, </b>, <i>, </i>, <size=14>, </size>
 RE_RICHTEXT_TAG = re.compile(r"</?(?:color(?:=[^>]+)?|b|i|size(?:=[^>]+)?)>", re.IGNORECASE)
@@ -55,6 +60,41 @@ def extract_signature(text: str) -> PlaceholderSignature:
     )
 
 
+def _is_optional_pronoun_token(token: str) -> bool:
+    inner = token[1:-1].lower()
+    return any(inner.endswith(suffix) for suffix in OPTIONAL_PRONOUN_SUFFIXES)
+
+
+def _compare_token_counters(
+    src: Counter[str],
+    dst: Counter[str],
+    label: str,
+) -> list[str]:
+    """
+    Valida paridade de placeholders/tags:
+    - Qualquer token INVENTADO/ALTERADO (presente em dst e ausente em src) é sempre erro.
+    - Tokens não pronominais (ex.: {PAWN_nameDef}, [INITIATOR_nameDef]) precisam manter contagem exata.
+    - Tokens pronominais do inglês (*_possessive, *_pronoun, *_objective, *_gender) podem ser
+      omitidos ou ter contagem menor em PT-BR (português usa 'seu/sua' e sujeito oculto).
+    """
+    invented = {k: v for k, v in dst.items() if k not in src}
+    if invented:
+        return [f"{label} inventados/alterados: origem={dict(src)} vs tradução={dict(dst)}"]
+
+    mismatched_required = {}
+    for k, src_count in src.items():
+        dst_count = dst.get(k, 0)
+        if dst_count == src_count:
+            continue
+        if _is_optional_pronoun_token(k) and dst_count <= src_count:
+            continue
+        mismatched_required[k] = (src_count, dst_count)
+
+    if mismatched_required:
+        return [f"{label} divergentes: origem={dict(src)} vs tradução={dict(dst)}"]
+    return []
+
+
 def validate_placeholder_parity(source: str, translated: str) -> list[str]:
     """
     Compara a assinatura estrutural do texto original e traduzido.
@@ -75,15 +115,8 @@ def validate_placeholder_parity(source: str, translated: str) -> list[str]:
             f"Placeholders numéricos divergentes: origem={dict(src_sig.indexed)} vs tradução={dict(dst_sig.indexed)}"
         )
 
-    if src_sig.named != dst_sig.named:
-        errors.append(
-            f"Placeholders nomeados divergentes: origem={dict(src_sig.named)} vs tradução={dict(dst_sig.named)}"
-        )
-
-    if src_sig.grammar != dst_sig.grammar:
-        errors.append(
-            f"Tags de gramática [tag] divergentes: origem={dict(src_sig.grammar)} vs tradução={dict(dst_sig.grammar)}"
-        )
+    errors.extend(_compare_token_counters(src_sig.named, dst_sig.named, "Placeholders nomeados"))
+    errors.extend(_compare_token_counters(src_sig.grammar, dst_sig.grammar, "Tags de gramática [tag]"))
 
     if src_sig.richtext != dst_sig.richtext:
         errors.append(

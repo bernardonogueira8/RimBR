@@ -39,6 +39,18 @@ class TestPlaceholders(unittest.TestCase):
         errs = validate_placeholder_parity(src, dst)
         self.assertTrue(any("rich-text" in e for e in errs))
 
+    def test_ptbr_may_omit_english_possessive_and_pronoun_tags(self) -> None:
+        src = "[PAWN_nameDef] lost [PAWN_possessive] arm while [PAWN_pronoun] fought."
+        dst = "[PAWN_nameDef] perdeu o braço enquanto lutava."
+        self.assertEqual(validate_placeholder_parity(src, dst), [])
+
+        src2 = "{PAWN_nameDef} misses {PAWN_possessive} home."
+        dst2 = "{PAWN_nameDef} sente falta de casa."
+        self.assertEqual(validate_placeholder_parity(src2, dst2), [])
+
+    def test_ui_bracket_badge_not_treated_as_grammar_tag(self) -> None:
+        self.assertEqual(validate_placeholder_parity("[Default]", "[Padrão]"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

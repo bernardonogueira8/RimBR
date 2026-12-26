@@ -112,14 +112,15 @@ class TestEndToEndPipeline(unittest.TestCase):
             built_issues = [i for i in validate_built_mod(out_dir) if i.severity == "error"]
             self.assertEqual(built_issues, [])
 
-            # Verifica LoadFolders.xml gerado com IfModActive condicional + MayRequire combinado
+            # Verifica LoadFolders.xml gerado com IfModActive (1 mod) + IfModActiveAll (mod + DLC)
             lf_root = ET.fromstring((out_dir / "LoadFolders.xml").read_text(encoding="utf-8"))
             v16 = lf_root.find("v1.6")
             self.assertIsNotNone(v16)
             assert v16 is not None
             if_actives = [li.attrib.get("IfModActive") for li in v16.findall("li") if "IfModActive" in li.attrib]
+            if_actives_all = [li.attrib.get("IfModActiveAll") for li in v16.findall("li") if "IfModActiveAll" in li.attrib]
             self.assertIn("tester.samplemod", if_actives)
-            self.assertIn("tester.samplemod,ludeon.rimworld.biotech", if_actives)
+            self.assertIn("tester.samplemod,ludeon.rimworld.biotech", if_actives_all)
 
             # Verifica About.xml com loadAfter
             about_root = ET.fromstring((out_dir / "About" / "About.xml").read_text(encoding="utf-8"))

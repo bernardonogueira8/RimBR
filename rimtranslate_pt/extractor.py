@@ -79,6 +79,28 @@ TRANSLATABLE_LEAF_FIELDS: frozenset[str] = frozenset({
     "roleLabel",
     "successfullyRemovedHediffMessage",
     "battleLogEntry",
+    # Campos extras encontrados em ResearchTabDef e mods da coleção (Vanilla Expanded, DMS, PipeSystem, etc.)
+    "generalTitle",
+    "generalDescription",
+    "labelOverride",
+    "labelForFullStatList",
+    "blurb",
+    "shortDescription",
+    "descOverride",
+    "satisfiedWhenText",
+    "beginLetterContinue",
+    "calledOffMessage",
+    "finishedMessage",
+    "letterTitle",
+    "recoveryMessage",
+    "baseInspectLine",
+    "arrivalTextEnemy",
+    "arrivalTextFriendly",
+    "textEnemy",
+    "textFriendly",
+    "textWillArrive",
+    "leaderDescription",
+    "content",
 })
 
 # Listas cujos filhos <li> são strings traduzíveis diretas
@@ -149,16 +171,29 @@ def is_translatable_text(text: str) -> bool:
     return True
 
 
+def _combine_requirements(req_a: str | None, req_b: str | None) -> str | None:
+    parts: list[str] = []
+    for raw in (req_a, req_b):
+        if not raw:
+            continue
+        for item in raw.split(","):
+            norm = item.strip().lower()
+            if norm and norm not in parts:
+                parts.append(norm)
+    return ",".join(parts) if parts else None
+
+
 def _extract_language_xml_files(
     mod: ModInfo,
     lang_folder: str,
     subdir: str,
     kind: str,
-) -> dict[tuple[str, str], TranslatableEntry]:
+) -> dict[tuple[str, str, str], TranslatableEntry]:
     """Extrai entradas de Languages/<lang>/<Keyed|DefInjected>/**/*.xml respeitando a ordem dos LoadFolders."""
-    entries: dict[tuple[str, str], TranslatableEntry] = {}
+    entries: dict[tuple[str, str, str], TranslatableEntry] = {}
 
     for load_dir in mod.active_load_dirs:
+        folder_req = mod.load_dir_requirements.get(load_dir)
         base_dir = load_dir / "Languages" / lang_folder / subdir
         if not base_dir.is_dir():
             continue
@@ -177,8 +212,7 @@ def _extract_language_xml_files(
                 if not is_translatable_text(text):
                     continue
                 key = child.tag.strip()
-                # Em overrides entre LoadFolders, a camada posterior substitui a anterior
-                entries[(rel_file, key)] = TranslatableEntry(
+                entries[(rel_file, key, folder_req or "")] = TranslatableEntry(
                     mod_package_id=mod.package_id,
                     mod_name=mod.name,
                     kind=kind,  # type: ignore[arg-type]
@@ -187,6 +221,7 @@ def _extract_language_xml_files(
                     source_text=text,
                     def_type=def_type,
                     field_name=key.rsplit(".", 1)[-1] if "." in key else key,
+                    may_require=folder_req,
                 )
 
     return entries
@@ -195,11 +230,12 @@ def _extract_language_xml_files(
 def _extract_strings_files(
     mod: ModInfo,
     lang_folder: str,
-) -> dict[tuple[str, str], TranslatableEntry]:
+) -> dict[tuple[str, str, str], TranslatableEntry]:
     """Extrai arquivos Languages/<lang>/Strings/**/*.txt linha por linha."""
-    entries: dict[tuple[str, str], TranslatableEntry] = {}
+    entries: dict[tuple[str, str, str], TranslatableEntry] = {}
 
     for load_dir in mod.active_load_dirs:
+        folder_req = mod.load_dir_requirements.get(load_dir)
         base_dir = load_dir / "Languages" / lang_folder / "Strings"
         if not base_dir.is_dir():
             continue
@@ -216,7 +252,7 @@ def _extract_strings_files(
                 if not is_translatable_text(line):
                     continue
                 key = f"line:{idx}"
-                entries[(rel_file, key)] = TranslatableEntry(
+                entries[(rel_file, key, folder_req or "")] = TranslatableEntry(
                     mod_package_id=mod.package_id,
                     mod_name=mod.name,
                     kind="Strings",
@@ -224,6 +260,7 @@ def _extract_strings_files(
                     key=key,
                     source_text=line,
                     field_name="string_line",
+                    may_require=folder_req,
                 )
 
     return entries
@@ -290,6 +327,7 @@ def _extract_defs_as_definjected(mod: ModInfo) -> dict[tuple[str, str, str], Tra
     entries: dict[tuple[str, str, str], TranslatableEntry] = {}
 
     for load_dir in mod.active_load_dirs:
+        folder_req = mod.load_dir_requirements.get(load_dir)
         defs_dir = load_dir / "Defs"
         if not defs_dir.is_dir():
             continue
@@ -319,13 +357,13 @@ def _extract_defs_as_definjected(mod: ModInfo) -> dict[tuple[str, str, str], Tra
                     or ""
                 ).strip()
 
-                # Se a Def requer outro mod/DLC, preserva MayRequire simples (sem vírgula/OR complexo)
-                # para que o builder coloque essa tradução sob IfModActive="mod,dlc" evitando erros vermelhos!
-                norm_may_require: str | None = None
+                # Se a Def requer outro mod/DLC, preserva MayRequire e combina com eventual requisito da pasta (LoadFolders)
+                def_req: str | None = None
                 if may_require and "MayRequire" in def_elem.attrib:
-                    norm_may_require = ",".join(
+                    def_req = ",".join(
                         p.strip().lower() for p in may_require.split(",") if p.strip()
                     )
+                norm_may_require = _combine_requirements(folder_req, def_req)
 
                 collected: list[tuple[str, str, str]] = []
                 _walk_def_element(def_elem, def_name, collected)
@@ -368,10 +406,10 @@ def extract_mod_entries(mod: ModInfo) -> list[TranslatableEntry]:
     defs_map = _extract_defs_as_definjected(mod)
     eng_definj = _extract_language_xml_files(mod, SOURCE_LANGUAGE_FOLDER, "DefInjected", "DefInjected")
 
-    # Mescla Defs + Languages/English/DefInjected evitando duplicar a mesma (def_type, key)
+    # Mescla Defs + Languages/English/DefInjected evitando duplicar a mesma (def_type, key, may_require)
     merged_definj: dict[tuple[str, str, str], TranslatableEntry] = dict(defs_map)
-    for (_, key), entry in eng_definj.items():
-        merged_definj[(entry.def_type or "", key, "")] = entry
+    for (_, key, req), entry in eng_definj.items():
+        merged_definj[(entry.def_type or "", key, req)] = entry
 
     result: list[TranslatableEntry] = []
     result.extend(keyed.values())
@@ -390,13 +428,13 @@ def extract_existing_ptbr_map(mod: ModInfo, lang_folder: str = TARGET_LANGUAGE_F
     if not mod.has_native_ptbr:
         return existing
 
-    for (_, key), entry in _extract_language_xml_files(mod, lang_folder, "Keyed", "Keyed").items():
+    for (_, key, _), entry in _extract_language_xml_files(mod, lang_folder, "Keyed", "Keyed").items():
         existing[("Keyed", entry.rel_file, key)] = entry.source_text
 
-    for (_, key), entry in _extract_language_xml_files(mod, lang_folder, "DefInjected", "DefInjected").items():
+    for (_, key, _), entry in _extract_language_xml_files(mod, lang_folder, "DefInjected", "DefInjected").items():
         existing[("DefInjected", entry.def_type or "", key)] = entry.source_text
 
-    for (_, key), entry in _extract_strings_files(mod, lang_folder).items():
+    for (_, key, _), entry in _extract_strings_files(mod, lang_folder).items():
         existing[("Strings", entry.rel_file, key)] = entry.source_text
 
     return existing

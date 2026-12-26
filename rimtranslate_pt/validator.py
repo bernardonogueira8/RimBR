@@ -124,7 +124,7 @@ def validate_built_mod(mod_dir: Path) -> list[ValidationIssue]:
                                 "error",
                                 "MISSING_LOADFOLDER_TARGET",
                                 f"Pasta '{rel}' referenciada em LoadFolders.xml não existe.",
-                                li.attrib.get("IfModActive", ""),
+                                li.attrib.get("IfModActive") or li.attrib.get("IfModActiveAll") or "",
                                 "LoadFolders.xml",
                                 rel,
                             )
