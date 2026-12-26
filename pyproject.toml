@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rimtranslate-pt"
+version = "0.1.0"
+description = "Engenharia de tradução PT-BR para modpacks de RimWorld (estilo RimTranslate com LoadFolders condicionais)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+rimtranslate-pt = "rimtranslate_pt.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rimtranslate_pt*"]
