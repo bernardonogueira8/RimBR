@@ -1,4 +1,5 @@
 # RimBR - Pack de traduções (PT-BR para RimWorld)
+<img width="637" height="358" alt="image" src="https://github.com/user-attachments/assets/a941ac91-d80f-47b9-b082-90f35da7a814" />
 
 Projeto de engenharia de software inspirado no [RimTranslate](https://steamcommunity.com/sharedfiles/filedetails/?id=3860887426), criado para gerar **um único mod de tradução em Português do Brasil (`PortugueseBrazilian`)** cobrindo toda a coleção Steam **[My mods (`3863226092`)](https://steamcommunity.com/sharedfiles/filedetails/?id=3863226092)** (113 itens mapeados → **108 mods-alvo**, filtrando automaticamente os 4 pacotes de tradução e 1 mod deprecated) e pronto para publicação na **Oficina Steam**.
 
